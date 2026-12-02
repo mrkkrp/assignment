@@ -1,6 +1,7 @@
 module Main (main) where
 
 import Criterion.Main
+
 import Data.Algorithm.Assignment (assign)
 
 main :: IO ()
