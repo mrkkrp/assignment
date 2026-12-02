@@ -1,7 +1,8 @@
 module Main (main) where
 
-import Data.Algorithm.Assignment (assign)
 import Weigh
+
+import Data.Algorithm.Assignment (assign)
 
 main :: IO ()
 main = mainWith $ do

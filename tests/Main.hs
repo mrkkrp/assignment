@@ -1,10 +1,11 @@
 module Main (main) where
 
-import Data.Algorithm.Assignment (assign)
 import Data.List qualified
 import Data.Tuple (swap)
 import Test.Hspec
 import Test.QuickCheck
+
+import Data.Algorithm.Assignment (assign)
 
 main :: IO ()
 main = hspec spec
@@ -48,7 +49,8 @@ spec = do
         let cost0 = curry cost
             cost1 x y = cost0 y x
             totalCost = sum . fmap cost
-        totalCost (assign cost0 as bs) == totalCost (swap <$> assign cost1 bs as)
+        totalCost (assign cost0 as bs)
+          == totalCost (swap <$> assign cost1 bs as)
     it "shuffling of collections results in pairings with the same total cost" $
       property $ \(Fun _ cost) (xs :: [(Int, Int)]) -> do
         let totalCost = sum . fmap cost
