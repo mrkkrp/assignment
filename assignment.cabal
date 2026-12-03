@@ -29,97 +29,57 @@ flag dev
   default: False
   manual: True
 
-library
-  exposed-modules: Data.Algorithm.Assignment
+common shared
   default-language: GHC2021
   build-depends:
-    array >=0.5.6 && <0.6,
-    base >=4.15 && <5,
+    base >=4.15 && <5
+
+  ghc-options: -Wall
 
   if flag(dev)
     ghc-options:
-      -Wall
       -Werror
       -Wredundant-constraints
       -Wpartial-fields
       -Wunused-packages
-      -Wno-unused-imports
       -haddock
       -Winvalid-haddock
   else
-    ghc-options:
-      -O2
-      -Wall
+    ghc-options: -O2
+
+library
+  import: shared
+  exposed-modules: Data.Algorithm.Assignment
+  build-depends:
+    array >=0.5.6 && <0.6
+
+  if flag(dev)
+    ghc-options: -Wno-unused-imports
 
 test-suite tests
+  import: shared
   type: exitcode-stdio-1.0
   main-is: Main.hs
   hs-source-dirs: tests
-  default-language: GHC2021
   build-depends:
     assignment,
-    base >=4.15 && <5,
     hspec >=2.0 && <3,
     QuickCheck >=2.14,
 
-  if flag(dev)
-    ghc-options:
-      -Wall
-      -Werror
-      -Wredundant-constraints
-      -Wpartial-fields
-      -Wunused-packages
-      -haddock
-      -Winvalid-haddock
-  else
-    ghc-options:
-      -O2
-      -Wall
-
 benchmark bench-speed
+  import: shared
   type: exitcode-stdio-1.0
   main-is: Main.hs
   hs-source-dirs: bench/speed
-  default-language: GHC2021
   build-depends:
     assignment,
-    base >=4.15 && <5,
     criterion >=0.6.2.1 && <1.7,
 
-  if flag(dev)
-    ghc-options:
-      -Wall
-      -Werror
-      -Wredundant-constraints
-      -Wpartial-fields
-      -Wunused-packages
-      -haddock
-      -Winvalid-haddock
-  else
-    ghc-options:
-      -O2
-      -Wall
-
 benchmark bench-memory
+  import: shared
   type: exitcode-stdio-1.0
   main-is: Main.hs
   hs-source-dirs: bench/memory
-  default-language: GHC2021
   build-depends:
     assignment,
-    base >=4.15 && <5,
     weigh >=0.0.4,
-
-  if flag(dev)
-    ghc-options:
-      -Wall
-      -Werror
-      -Wredundant-constraints
-      -Wpartial-fields
-      -Wunused-packages
-      -haddock
-      -Winvalid-haddock
-  else
-    ghc-options:
-      -O2
-      -Wall
