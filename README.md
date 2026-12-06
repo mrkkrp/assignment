@@ -1,10 +1,9 @@
 # Assignment
 
-[![License BSD3](https://img.shields.io/badge/license-BSD3-brightgreen.svg)](http://opensource.org/licenses/BSD-3-Clause)
+[![License BSD3](https://img.shields.io/badge/license-BSD3-brightgreen.svg)](https://opensource.org/licenses/BSD-3-Clause)
 [![Hackage](https://img.shields.io/hackage/v/assignment.svg?style=flat)](https://hackage.haskell.org/package/assignment)
-[![Stackage Nightly](http://stackage.org/package/assignment/badge/nightly)](http://stackage.org/nightly/package/assignment)
-[![Stackage LTS](http://stackage.org/package/assignment/badge/lts)](http://stackage.org/lts/package/assignment)
-[![CI](https://github.com/mrkkrp/assignment/actions/workflows/ci.yaml/badge.svg)](https://github.com/mrkkrp/assignment/actions/workflows/ci.yaml)
+[![Stackage Nightly](https://www.stackage.org/package/assignment/badge/nightly)](https://www.stackage.org/nightly/package/assignment)
+[![Stackage LTS](https://www.stackage.org/package/assignment/badge/lts)](https://www.stackage.org/lts/package/assignment)
 
 This package implements a solution to the [assignment problem][problem]. It
 follows the [matrix interpretation][matrix-interpretation] of the so-called
