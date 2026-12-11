@@ -13,29 +13,28 @@ module Data.Algorithm.Assignment
   )
 where
 
-import Control.Monad (forM_, void, when)
-import Control.Monad.Fix (fix)
-import Control.Monad.ST (ST, runST)
+import Control.Monad (when)
+import Control.Monad.ST (ST)
 import Data.Array (Array)
 import Data.Array.Base qualified as A
 import Data.Array.ST (STUArray)
 import Data.Array.ST qualified as ST
-import Data.STRef (modifySTRef', newSTRef, readSTRef, writeSTRef)
+import Data.Array.Unboxed (UArray)
+import Data.Tuple (swap)
 
-type CostMatrix s = STUArray s (Int, Int) Int
+type Vector s = STUArray s Int Int
 
-type MarkMatrix s = STUArray s (Int, Int) Char
+type Marks s = STUArray s Int Bool
 
-type CoverageVector s = STUArray s Int Bool
-
--- | \(\mathcal{O}(n^4)\). Assign elements from two collections to each
--- other so that the total cost is minimal. The cost of each combination is
--- given by the first argument and it can be negative. If any of the
--- collections is empty the result is the empty list. The sizes of the
--- collections need not match. Finally, there are no guarantees on the order
--- of elements in the returned list of pairs.
+-- | \(\mathcal{O}(m^2 n)\), where \(m\) and \(n\) are the sizes of the
+-- smaller and the larger collection. Assign elements from two collections
+-- to each other so that the total cost is minimal. The cost of each
+-- combination is given by the first argument and it can be negative. If
+-- any of the collections is empty the result is the empty list. The sizes
+-- of the collections need not match. Finally, there are no guarantees on
+-- the order of elements in the returned list of pairs.
 --
--- See: <https://en.wikipedia.org/wiki/Hungarian_algorithm#Matrix_interpretation>
+-- See: <https://en.wikipedia.org/wiki/Hungarian_algorithm>
 assign ::
   -- | How to calculate the cost
   (a -> b -> Int) ->
@@ -47,260 +46,148 @@ assign ::
   [(a, b)]
 assign _ [] _ = []
 assign _ _ [] = []
-assign cost as bs = runST $ do
-  let length_a = length as
-      length_b = length bs
-      aMinBound = 0
-      aMaxBound = length_a - 1
-      bMinBound = 0
-      bMaxBound = length_b - 1
-      abMaxBound = max aMaxBound bMaxBound
-      asArray = A.listArray (aMinBound, aMaxBound) as
-      bsArray = A.listArray (bMinBound, bMaxBound) bs
-      matrixBounds = ((aMinBound, bMinBound), (abMaxBound, abMaxBound))
-  c <- ST.newArray matrixBounds 0
-  m <- ST.newArray matrixBounds noMark
-  aCoverage <- ST.newArray (aMinBound, abMaxBound) False
-  bCoverage <- ST.newArray (bMinBound, abMaxBound) False
-  countFromTo aMinBound aMaxBound $ \i ->
-    countFromTo bMinBound bMaxBound $ \j ->
-      ST.writeArray c (i, j) (cost (asArray A.! i) (bsArray A.! j))
-  if aMaxBound - aMinBound >= bMaxBound - bMinBound
-    then normalizePerB c
-    else normalizePerA c
-  starZeros c m aCoverage bCoverage
-  fix $ \recurse0 -> do
-    done <- coverZeros m aCoverage bCoverage
-    if done
-      then recoverResults m asArray bsArray
-      else fix $ \recurse1 -> do
-        r <- primeUncoveredZero c m aCoverage bCoverage
-        case r of
-          Nothing -> do
-            adjustCosts c aCoverage bCoverage
-            recurse1
-          Just z0 -> do
-            adjustMarks m z0
-            clearCoverage aCoverage bCoverage
-            recurse0
+assign cost as bs
+  | length_a <= length_b = assignRows cost length_a as length_b bs
+  | otherwise = swap <$> assignRows (flip cost) length_b bs length_a as
+  where
+    length_a = length as
+    length_b = length bs
 {-# INLINEABLE assign #-}
 
-normalizePerA :: CostMatrix s -> ST s ()
-normalizePerA c = do
-  ((aMinBound, bMinBound), (aMaxBound, bMaxBound)) <- ST.getBounds c
-  countFromTo aMinBound aMaxBound $ \i -> do
-    minValueRef <- newSTRef maxBound
-    countFromTo bMinBound bMaxBound $ \j ->
-      ST.readArray c (i, j) >>= modifySTRef' minValueRef . min
-    minValue <- readSTRef minValueRef
-    when (minValue /= 0) $ do
-      countFromTo bMinBound bMaxBound $ \j -> do
-        ST.modifyArray' c (i, j) (subtract minValue)
-{-# INLINE normalizePerA #-}
+-- | Assign every element of the first collection, which is not the larger
+-- one, to a distinct element of the second.
+assignRows ::
+  forall a b. (a -> b -> Int) -> Int -> [a] -> Int -> [b] -> [(a, b)]
+assignRows cost n as m bs =
+  [ (asArray A.! i, b)
+  | (j, b) <- zip [1 ..] bs,
+    let i = rows A.! j,
+    i /= 0
+  ]
+  where
+    asArray = A.listArray (1, n) as :: Array Int a
+    rows = rowsOfColumns $ ST.runSTUArray $ do
+      c <- ST.newArray ((1, 1), (n, m)) 0
+      let fill !_ [] = return ()
+          fill !k (a : as') = fillRow k a bs >> fill (k + m) as'
+          fillRow !_ _ [] = return ()
+          fillRow !k a (b : bs') = do
+            A.unsafeWrite c k (cost a b)
+            fillRow (k + 1) a bs'
+      fill 0 as
+      return c
+{-# INLINE assignRows #-}
 
-normalizePerB :: CostMatrix s -> ST s ()
-normalizePerB c = do
-  ((aMinBound, bMinBound), (aMaxBound, bMaxBound)) <- ST.getBounds c
-  countFromTo bMinBound bMaxBound $ \j -> do
-    minValueRef <- newSTRef maxBound
-    countFromTo aMinBound aMaxBound $ \i ->
-      ST.readArray c (i, j) >>= modifySTRef' minValueRef . min
-    minValue <- readSTRef minValueRef
-    when (minValue /= 0) $ do
-      countFromTo aMinBound aMaxBound $ \i -> do
-        ST.modifyArray' c (i, j) (subtract minValue)
-{-# INLINE normalizePerB #-}
+-- | Find the row assigned to every column of a cost matrix with no more
+-- rows than columns, or 0 for a column left unassigned.
+--
+-- Rows are added one at a time. Each addition grows shortest paths from
+-- the new row by reduced costs, which the potentials of rows and columns
+-- keep non-negative, until a path reaches an unassigned column, and then
+-- flips the assignments along it.
+rowsOfColumns :: UArray (Int, Int) Int -> UArray Int Int
+rowsOfColumns c = ST.runSTUArray $ do
+  let (_, (n, m)) = A.bounds c
+  u <- newVector n
+  v <- newVector m
+  p <- newVector m
+  way <- newVector m
+  minv <- newVector m
+  used <- ST.newArray (0, m) False
+  countFromTo 1 n $ \i -> do
+    A.unsafeWrite p 0 i
+    countFromTo 0 m $ \j -> do
+      A.unsafeWrite minv j maxBound
+      A.unsafeWrite used j False
+    grow c u v p way minv used 0 >>= augment p way
+  return p
 
-starZeros ::
-  CostMatrix s ->
-  MarkMatrix s ->
-  CoverageVector s ->
-  CoverageVector s ->
-  ST s ()
-starZeros c m aCoverage bCoverage = do
-  ((aMinBound, bMinBound), (aMaxBound, bMaxBound)) <- ST.getBounds c
-  countFromTo aMinBound aMaxBound $ \i ->
-    countFromTo bMinBound bMaxBound $ \j -> do
-      x <- ST.readArray c (i, j)
-      when (x == 0) $ do
-        aCovered <- ST.readArray aCoverage i
-        bCovered <- ST.readArray bCoverage j
-        when (not aCovered && not bCovered) $ do
-          ST.writeArray m (i, j) starMark
-          ST.writeArray aCoverage i True
-          ST.writeArray bCoverage j True
-  clearCoverage aCoverage bCoverage
-{-# INLINE starZeros #-}
-
-coverZeros ::
-  MarkMatrix s ->
-  CoverageVector s ->
-  CoverageVector s ->
-  ST s Bool
-coverZeros m _aCoverage bCoverage = do
-  ((aMinBound, bMinBound), (aMaxBound, bMaxBound)) <- ST.getBounds m
-  nRef <- newSTRef 0
-  countFromTo aMinBound aMaxBound $ \i ->
-    countFromTo bMinBound bMaxBound $ \j -> do
-      x <- ST.readArray m (i, j)
-      bCovered <- ST.readArray bCoverage j
-      when (x == starMark && not bCovered) $ do
-        ST.writeArray bCoverage j True
-        modifySTRef' nRef (+ 1)
-  n <- readSTRef nRef
-  return (n > aMaxBound)
-{-# INLINE coverZeros #-}
-
-recoverResults ::
-  MarkMatrix s ->
-  Array Int a ->
-  Array Int b ->
-  ST s [(a, b)]
-recoverResults m as bs = do
-  ((aMinBound, bMinBound), (aMaxBound, bMaxBound)) <- ST.getBounds m
-  resultRef <- newSTRef []
-  countFromTo aMinBound aMaxBound $ \i ->
-    countFromTo bMinBound bMaxBound $ \j -> do
-      x <- ST.readArray m (i, j)
-      when (x == starMark) $ do
-        case (,) <$> (as A.!? i) <*> (bs A.!? j) of
-          Nothing -> return ()
-          Just (a, b) -> modifySTRef' resultRef ((a, b) :)
-  readSTRef resultRef
-{-# INLINE recoverResults #-}
-
-primeUncoveredZero ::
-  CostMatrix s ->
-  MarkMatrix s ->
-  CoverageVector s ->
-  CoverageVector s ->
-  ST s (Maybe (Int, Int))
-primeUncoveredZero c m aCoverage bCoverage = do
-  ((aMinBound, bMinBound), (aMaxBound, bMaxBound)) <- ST.getBounds m
-  primedRef <- newSTRef Nothing
-  void . countFromTo' aMinBound aMaxBound $ \i ->
-    countFromTo' bMinBound bMaxBound $ \j -> do
-      x <- ST.readArray c (i, j)
-      if x == 0
+-- | Extend the shortest paths from the column given until they reach an
+-- unassigned column and return it.
+grow ::
+  -- | Costs
+  UArray (Int, Int) Int ->
+  -- | Potentials of rows
+  Vector s ->
+  -- | Potentials of columns
+  Vector s ->
+  -- | Row assigned to every column
+  Vector s ->
+  -- | Previous column on the path to every column
+  Vector s ->
+  -- | Least reduced cost of reaching every column
+  Vector s ->
+  -- | Columns that the paths have reached
+  Marks s ->
+  -- | Column to extend the paths from
+  Int ->
+  ST s Int
+grow c u v p way minv used j0 = do
+  let (_, (_, m)) = A.bounds c
+  A.unsafeWrite used j0 True
+  i0 <- A.unsafeRead p j0
+  ui0 <- A.unsafeRead u i0
+  let row = (i0 - 1) * m - 1
+      -- The closest column not reached yet, preferring unassigned ones,
+      -- where the flag tells that j1 is known to be unassigned.
+      closest !j !delta !j1 !free1
+        | j > m = return j1
+        | otherwise = do
+            reached <- A.unsafeRead used j
+            if reached
+              then closest (j + 1) delta j1 free1
+              else do
+                vj <- A.unsafeRead v j
+                minvj <- A.unsafeRead minv j
+                let cur = A.unsafeAt c (row + j) - ui0 - vj
+                when (cur < minvj) $ do
+                  A.unsafeWrite minv j cur
+                  A.unsafeWrite way j j0
+                case compare (min cur minvj) delta of
+                  LT -> closest (j + 1) (min cur minvj) j False
+                  EQ | not free1 -> do
+                    free <- (== 0) <$> A.unsafeRead p j
+                    closest (j + 1) delta (if free then j else j1) free
+                  _ -> closest (j + 1) delta j1 free1
+  j1 <- closest 1 maxBound 0 False
+  delta <- A.unsafeRead minv j1
+  when (delta /= 0) $
+    countFromTo 0 m $ \j -> do
+      reached <- A.unsafeRead used j
+      if reached
         then do
-          aCovered <- ST.readArray aCoverage i
-          bCovered <- ST.readArray bCoverage j
-          if not aCovered && not bCovered
-            then False <$ writeSTRef primedRef (Just (i, j))
-            else return True
-        else return True
-  r <- readSTRef primedRef
-  case r of
-    Nothing -> return Nothing
-    Just (i, j) -> do
-      ST.writeArray m (i, j) primeMark
-      mj' <- findInA m starMark i
-      case mj' of
-        Nothing -> return (Just (i, j))
-        Just j' -> do
-          ST.writeArray aCoverage i True
-          ST.writeArray bCoverage j' False
-          primeUncoveredZero c m aCoverage bCoverage
-{-# INLINEABLE primeUncoveredZero #-}
+          i <- A.unsafeRead p j
+          modify u i (+ delta)
+          modify v j (subtract delta)
+        else modify minv j (subtract delta)
+  i1 <- A.unsafeRead p j1
+  if i1 == 0
+    then return j1
+    else grow c u v p way minv used j1
 
-adjustMarks :: MarkMatrix s -> (Int, Int) -> ST s ()
-adjustMarks m z0 = do
-  ((aMinBound, bMinBound), (aMaxBound, bMaxBound)) <- ST.getBounds m
-  let go (_, j) acc = do
-        mi' <- findInB m starMark j
-        case mi' of
-          Nothing -> return acc
-          Just i' -> do
-            mj' <- findInA m primeMark i'
-            case mj' of
-              Nothing -> error "Data.Algorithm.Assignment.adjustMarks"
-              Just j' -> go (i', j') ((i', j) : (i', j') : acc)
-  path <- go z0 [z0]
-  forM_ path $ \(i, j) -> do
-    let adjust x =
-          if x == starMark
-            then noMark
-            else starMark
-    ST.modifyArray' m (i, j) adjust
-  countFromTo aMinBound aMaxBound $ \i ->
-    countFromTo bMinBound bMaxBound $ \j -> do
-      let resetPrime x =
-            if x == primeMark
-              then noMark
-              else x
-      ST.modifyArray' m (i, j) resetPrime
-{-# INLINE adjustMarks #-}
-
-adjustCosts ::
-  CostMatrix s ->
-  CoverageVector s ->
-  CoverageVector s ->
-  ST s ()
-adjustCosts c aCoverage bCoverage = do
-  ((aMinBound, bMinBound), (aMaxBound, bMaxBound)) <- ST.getBounds c
-  minUncoveredValueRef <- newSTRef maxBound
-  countFromTo aMinBound aMaxBound $ \i ->
-    countFromTo bMinBound bMaxBound $ \j -> do
-      aCovered <- ST.readArray aCoverage i
-      bCovered <- ST.readArray bCoverage j
-      when (not aCovered && not bCovered) $ do
-        ST.readArray c (i, j) >>= modifySTRef' minUncoveredValueRef . min
-  minUncoveredValue <- readSTRef minUncoveredValueRef
-  countFromTo aMinBound aMaxBound $ \i ->
-    countFromTo bMinBound bMaxBound $ \j -> do
-      aCovered <- ST.readArray aCoverage i
-      bCovered <- ST.readArray bCoverage j
-      if not aCovered && not bCovered
-        then ST.modifyArray c (i, j) (subtract minUncoveredValue)
-        else
-          when (aCovered && bCovered) $
-            ST.modifyArray c (i, j) (+ minUncoveredValue)
-{-# INLINE adjustCosts #-}
-
-clearCoverage ::
-  CoverageVector s ->
-  CoverageVector s ->
-  ST s ()
-clearCoverage aCoverage bCoverage = do
-  let clearOne v = do
-        (from, to) <- ST.getBounds v
-        countFromTo from to $ \i ->
-          ST.writeArray v i False
-  clearOne aCoverage
-  clearOne bCoverage
-{-# INLINE clearCoverage #-}
-
-findInA ::
-  MarkMatrix s ->
-  Char ->
+-- | Flip the assignments along the path that ends at the given column.
+augment ::
+  -- | Row assigned to every column
+  Vector s ->
+  -- | Previous column on the path to every column
+  Vector s ->
+  -- | Column the path ends at
   Int ->
-  ST s (Maybe Int)
-findInA m mark i = do
-  ((_aMinBound, bMinBound), (_aMaxBound, bMaxBound)) <- ST.getBounds m
-  starredRef <- newSTRef Nothing
-  void . countFromTo' bMinBound bMaxBound $ \j -> do
-    x <- ST.readArray m (i, j)
-    if x == mark
-      then False <$ writeSTRef starredRef (Just j)
-      else return True
-  readSTRef starredRef
-{-# INLINE findInA #-}
+  ST s ()
+augment p way j0 = do
+  j1 <- A.unsafeRead way j0
+  A.unsafeRead p j1 >>= A.unsafeWrite p j0
+  when (j1 /= 0) (augment p way j1)
 
-findInB ::
-  MarkMatrix s ->
-  Char ->
-  Int ->
-  ST s (Maybe Int)
-findInB m mark j = do
-  ((aMinBound, _bMinBound), (aMaxBound, _bMaxBound)) <- ST.getBounds m
-  starredRef <- newSTRef Nothing
-  void . countFromTo' aMinBound aMaxBound $ \i -> do
-    x <- ST.readArray m (i, j)
-    if x == mark
-      then False <$ writeSTRef starredRef (Just i)
-      else return True
-  readSTRef starredRef
-{-# INLINE findInB #-}
+-- | Apply a function to an element of a vector.
+modify :: Vector s -> Int -> (Int -> Int) -> ST s ()
+modify vector i f = A.unsafeRead vector i >>= A.unsafeWrite vector i . f
+{-# INLINE modify #-}
+
+-- | Allocate a vector of zeros indexed from 0 to the given bound.
+newVector :: Int -> ST s (Vector s)
+newVector n = ST.newArray (0, n) 0
+{-# INLINE newVector #-}
 
 countFromTo :: Int -> Int -> (Int -> ST s ()) -> ST s ()
 countFromTo start end action = go start
@@ -309,19 +196,3 @@ countFromTo start end action = go start
       action n
       go (n + 1)
 {-# INLINE countFromTo #-}
-
-countFromTo' :: Int -> Int -> (Int -> ST s Bool) -> ST s Bool
-countFromTo' start end action = go start
-  where
-    go !n =
-      if n <= end
-        then do
-          r <- action n
-          if r then go (n + 1) else return False
-        else return True
-{-# INLINE countFromTo' #-}
-
-noMark, starMark, primeMark :: Char
-noMark = 'n'
-starMark = 's'
-primeMark = 'p'

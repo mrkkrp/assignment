@@ -6,11 +6,13 @@
 [![Stackage LTS](https://www.stackage.org/package/assignment/badge/lts)](https://www.stackage.org/lts/package/assignment)
 
 This package implements a solution to the [assignment problem][problem]. It
-follows the [matrix interpretation][matrix-interpretation] of the so-called
-Hungarian algorithm and works in *O(n^4)*.
+follows the variant of the so-called [Hungarian algorithm][hungarian] that
+finds shortest augmenting paths while maintaining dual potentials and works
+in *O(m^2 n)*, where *m* and *n* are the sizes of the smaller and the larger
+collection.
 
 [problem]: https://en.wikipedia.org/wiki/Assignment_problem
-[matrix-interpretation]: https://en.wikipedia.org/wiki/Hungarian_algorithm#Matrix_interpretation
+[hungarian]: https://en.wikipedia.org/wiki/Hungarian_algorithm
 
 ## Contribution
 
