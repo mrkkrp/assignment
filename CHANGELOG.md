@@ -1,4 +1,4 @@
-## Unreleased
+## Assignment 0.0.2.0
 
 * `assign` now finds shortest augmenting paths while maintaining dual
   potentials, which takes *O(m^2 n)* time, where *m* and *n* are the sizes
