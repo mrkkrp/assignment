@@ -1,8 +1,10 @@
 module Main (main) where
 
+import Data.List ((\\))
 import Data.List qualified
 import Data.Tuple (swap)
 import Test.Hspec
+import Test.Hspec.QuickCheck (modifyMaxSuccess)
 import Test.QuickCheck
 
 import Data.Algorithm.Assignment (assign)
@@ -39,23 +41,59 @@ spec = do
                      ("Bob", "Wash windows"),
                      ("Dora", "Sweep floors")
                    ]
-    it "always finds the best assignment" $
+    it "pairs every element of the smaller collection once" $
       property $ \(Fun _ cost) (as :: [Int]) (bs :: [Int]) -> do
-        let totalCost = sum . fmap cost
-        forAll (shuffle bs) $ \bs' ->
-          totalCost (assign (curry cost) as bs) <= totalCost (zip as bs')
+        let r = assign (curry (unCost . cost)) as bs
+        length r === min (length as) (length bs)
+          .&&. (fst <$> r) \\ as === []
+          .&&. (snd <$> r) \\ bs === []
+    modifyMaxSuccess (const 1000) $
+      it "finds an assignment of the least total cost" $
+        property $ \(Fun _ cost) (Few as) (Few bs) -> do
+          let cost' = curry (unCost . cost)
+          totalCost cost' (assign cost' as bs) === leastCost cost' as bs
     it "swapping of the collections results in pairings with the same total cost" $
       property $ \(Fun _ cost) (as :: [Int]) (bs :: [Int]) -> do
-        let cost0 = curry cost
+        let cost0 = curry (unCost . cost)
             cost1 x y = cost0 y x
-            totalCost = sum . fmap cost
-        totalCost (assign cost0 as bs)
-          == totalCost (swap <$> assign cost1 bs as)
+        totalCost cost0 (assign cost0 as bs)
+          === totalCost cost0 (swap <$> assign cost1 bs as)
     it "shuffling of collections results in pairings with the same total cost" $
       property $ \(Fun _ cost) (xs :: [(Int, Int)]) -> do
-        let totalCost = sum . fmap cost
-            cost' = curry cost
+        let cost' = curry (unCost . cost)
             as = Data.List.nub (fst <$> xs)
             bs = Data.List.nub (snd <$> xs)
         forAll (shuffle as) $ \as' ->
-          totalCost (assign cost' as bs) == totalCost (assign cost' as' bs)
+          totalCost cost' (assign cost' as bs)
+            === totalCost cost' (assign cost' as' bs)
+
+-- | A cost, mostly of a small range so that ties are frequent.
+newtype Cost = Cost{unCost :: Int}
+  deriving (Show)
+
+instance Arbitrary Cost where
+  arbitrary = Cost <$> frequency [(3, chooseInt (-3, 3)), (1, arbitrary)]
+  shrink = fmap Cost . shrink . unCost
+
+-- | A collection small enough to try every assignment of, with elements
+-- that often repeat.
+newtype Few = Few [Int]
+  deriving (Show)
+
+instance Arbitrary Few where
+  arbitrary = do
+    n <- chooseInt (0, 7)
+    Few <$> vectorOf n (chooseInt (0, 9))
+  shrink (Few xs) = Few <$> shrink xs
+
+-- | The total cost of an assignment.
+totalCost :: (a -> b -> Int) -> [(a, b)] -> Int
+totalCost cost = sum . fmap (uncurry cost)
+
+-- | The least total cost of an assignment, by trying every one.
+leastCost :: (a -> b -> Int) -> [a] -> [b] -> Int
+leastCost cost as bs
+  | length as <= length bs =
+      minimum [sum (zipWith cost as bs') | bs' <- Data.List.permutations bs]
+  | otherwise =
+      minimum [sum (zipWith cost as' bs) | as' <- Data.List.permutations as]
