@@ -16,6 +16,9 @@ synopsis: A solution to the assignment problem
 description: A solution to the assignment problem.
 category: Algorithms
 build-type: Simple
+extra-source-files:
+  bench/bench.record
+
 extra-doc-files:
   CHANGELOG.md
   README.md
@@ -34,7 +37,9 @@ common shared
   build-depends:
     base >=4.15 && <5
 
-  ghc-options: -Wall
+  ghc-options:
+    -O2
+    -Wall
 
   if flag(dev)
     ghc-options:
@@ -44,8 +49,6 @@ common shared
       -Wunused-packages
       -haddock
       -Winvalid-haddock
-  else
-    ghc-options: -O2
 
 library
   import: shared
@@ -66,20 +69,15 @@ test-suite tests
     hspec >=2.0 && <3,
     QuickCheck >=2.14,
 
-benchmark bench-speed
+benchmark bench
   import: shared
   type: exitcode-stdio-1.0
   main-is: Main.hs
-  hs-source-dirs: bench/speed
+  hs-source-dirs: bench
   build-depends:
     assignment,
-    criterion >=0.6.2.1 && <1.7,
+    lynceus >=0.0.1 && <0.1,
 
-benchmark bench-memory
-  import: shared
-  type: exitcode-stdio-1.0
-  main-is: Main.hs
-  hs-source-dirs: bench/memory
-  build-depends:
-    assignment,
-    weigh >=0.0.4,
+  ghc-options:
+    -rtsopts
+    "-with-rtsopts=-A1g -O1g -C1000 -T"
